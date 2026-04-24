@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Generator
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+DB_PATH = DATA_DIR / "study_companion.db"
+
+
+@contextmanager
+def get_connection() -> Generator[sqlite3.Connection, None, None]:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(DB_PATH)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON;")
+    try:
+        yield connection
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def init_db() -> None:
+    with get_connection() as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS analyses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                input_text TEXT NOT NULL,
+                text_hash TEXT NOT NULL,
+                language TEXT NOT NULL,
+                main_idea TEXT NOT NULL,
+                author_intent TEXT NOT NULL,
+                key_ideas_json TEXT NOT NULL,
+                key_concepts_json TEXT NOT NULL,
+                important_terms_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS generations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                analysis_id INTEGER NOT NULL,
+                generation_type TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                quality_score INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (analysis_id) REFERENCES analyses(id) ON DELETE CASCADE
+            );
+            """
+        )
+
+
+def save_generation(
+    *,
+    input_text: str,
+    analysis_payload: Dict[str, Any],
+    generation_type: str,
+    response_payload: Dict[str, Any],
+    quality_score: int,
+) -> int:
+    text_hash = hashlib.sha256(input_text.encode("utf-8")).hexdigest()
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    with get_connection() as connection:
+        analysis_cursor = connection.execute(
+            """
+            INSERT INTO analyses (
+                input_text,
+                text_hash,
+                language,
+                main_idea,
+                author_intent,
+                key_ideas_json,
+                key_concepts_json,
+                important_terms_json,
+                created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                input_text,
+                text_hash,
+                analysis_payload["language"],
+                analysis_payload["main_idea"],
+                analysis_payload["author_intent"],
+                json.dumps(analysis_payload["key_ideas"], ensure_ascii=False),
+                json.dumps(analysis_payload["key_concepts"], ensure_ascii=False),
+                json.dumps(analysis_payload["important_terms"], ensure_ascii=False),
+                timestamp,
+            ),
+        )
+        analysis_id = analysis_cursor.lastrowid
+
+        generation_cursor = connection.execute(
+            """
+            INSERT INTO generations (
+                analysis_id,
+                generation_type,
+                payload_json,
+                quality_score,
+                created_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                analysis_id,
+                generation_type,
+                json.dumps(response_payload, ensure_ascii=False),
+                quality_score,
+                timestamp,
+            ),
+        )
+        return int(generation_cursor.lastrowid)

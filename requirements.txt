@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from typing import List
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class TextRequest(BaseModel):
+    text: str = Field(..., min_length=80, description="Input text for semantic analysis")
+
+    @field_validator("text")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if len(normalized) < 80:
+            raise ValueError("Введите текст длиннее 80 символов.")
+        if len(normalized.split()) < 20:
+            raise ValueError("Для качественного анализа нужно не менее 20 слов.")
+        return value.strip()
+
+
+class ImportantTermSchema(BaseModel):
+    term: str
+    role: str
+
+
+class SummaryResponse(BaseModel):
+    main_idea: str
+    key_ideas: List[str]
+    key_concepts: List[str]
+    important_terms: List[ImportantTermSchema]
+    author_intent: str
+    explanation: str
+    quality_score: int
+    saved_record_id: int
+
+
+class QuizQuestionSchema(BaseModel):
+    id: int
+    question_type: str
+    question: str
+    options: List[str]
+    correct_index: int
+    explanation: str
+
+
+class QuizResponse(BaseModel):
+    main_idea: str
+    key_concepts: List[str]
+    questions: List[QuizQuestionSchema]
+    explanation: str
+    quality_score: int
+    saved_record_id: int
+
+
+class FlashcardSchema(BaseModel):
+    id: int
+    front: str
+    back: str
+
+
+class FlashcardsResponse(BaseModel):
+    main_idea: str
+    key_concepts: List[str]
+    flashcards: List[FlashcardSchema]
+    explanation: str
+    quality_score: int
+    saved_record_id: int
